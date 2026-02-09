@@ -25,6 +25,7 @@ This schema defines the backend data models used by the AI Doctor Memory System.
 - Encounter HAS_DOCUMENT Document
 - Patient TAKES_MEDICATION Medication
 - Patient HAS_DOCUMENT_DIRECT Document (when no encounter)
+- Multi-tenant isolation rule: graph entity IDs are internally scoped as `user_id::entity_id`.
 
 ### 节点属性
 | 节点 | 核心属性 |

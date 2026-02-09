@@ -15,7 +15,10 @@ def main() -> None:
         if not user_input:
             continue
         response = agent.respond(user_input)
-        print(f"Agent: {response}")
+        if isinstance(response, dict):
+            print(f"Agent: {response.get('content', '')}")
+        else:
+            print(f"Agent: {response}")
 
 
 if __name__ == "__main__":

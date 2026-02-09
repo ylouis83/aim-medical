@@ -21,7 +21,7 @@ class DocumentInterpreterService:
         key_findings: Optional[str] = None,
     ) -> Dict[str, Any]:
         if self._graph:
-            self._graph.add_document(document)
+            self._graph.add_document(document, user_id=user_id)
 
         content = compact_parts(
             [

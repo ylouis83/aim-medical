@@ -14,7 +14,7 @@ class HealthRecordService:
 
     def upsert_profile(self, *, user_id: str, profile: PatientProfile) -> Dict[str, Any]:
         if self._graph:
-            self._graph.add_patient(profile)
+            self._graph.add_patient(profile, user_id=user_id)
 
         summary = compact_parts(
             [
@@ -43,7 +43,7 @@ class HealthRecordService:
 
     def add_observation(self, *, user_id: str, observation: Observation) -> Dict[str, Any]:
         if self._graph:
-            self._graph.add_observation(observation)
+            self._graph.add_observation(observation, user_id=user_id)
 
         summary = compact_parts(
             [
@@ -71,7 +71,7 @@ class HealthRecordService:
 
     def add_medication(self, *, user_id: str, medication: Medication) -> Dict[str, Any]:
         if self._graph:
-            self._graph.add_medication(medication)
+            self._graph.add_medication(medication, user_id=user_id)
 
         summary = compact_parts(
             [
@@ -102,7 +102,7 @@ class HealthRecordService:
 
     def add_document(self, *, user_id: str, document: Document, summary: Optional[str] = None) -> Dict[str, Any]:
         if self._graph:
-            self._graph.add_document(document)
+            self._graph.add_document(document, user_id=user_id)
 
         doc_summary = summary or document.summary or ""
         content = compact_parts(

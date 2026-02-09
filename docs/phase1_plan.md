@@ -29,6 +29,19 @@
 - Implementation plan document (this file).
 - Design proposal for jkmem (docs/design_proposal.md).
 
+## Acceptance Metrics (DoD)
+- Retrieval quality: Top-3 memory hit-rate >= 80% on curated eval set.
+- Retrieval latency: P95 `/api/chat` memory lookup <= 350ms on local default setup.
+- Safety baseline: 100% API endpoints enforce auth when `JKMEM_API_KEYS` is configured.
+- Data isolation: no cross-user graph retrieval in integration tests.
+- Reliability: unit/integration tests pass in CI with deterministic stubs.
+
+## Baseline Decisions (implemented)
+- Default backend selection: `InMemory` unless `JKMEM_USE_SQLITE=1` or `JKMEM_USE_MEM0=1`.
+- Memory write policy: store sanitized patient statements by default for chat turns.
+- Graph namespace policy: entity IDs are user-scoped (`user_id::entity_id`) internally.
+- API security baseline: configurable API-key auth + CORS allowlist.
+
 ## Open Questions (for approval)
 - Target deployment: local-only vs. cloud service?
 - Preferred vector store and graph store (if any) for initial build?

@@ -10,8 +10,8 @@ from jkmem.memory_backends import get_memory_backend
 class JkMemCli:
     def __init__(self, memory_backend: Any) -> None:
         self._memory = memory_backend
-        self._agent = MemoryAgent(memory_backend, call_llm)
         self._graph = get_graph_store()
+        self._agent = MemoryAgent(memory_backend, call_llm, graph_store=self._graph)
         self._user_id = "default"
         self._patient_id: Optional[str] = None
         self._encounter_id: Optional[str] = None
@@ -44,7 +44,10 @@ class JkMemCli:
             metadata=metadata,
             filters=filters,
         )
-        print(f"assistant: {response}")
+        if isinstance(response, dict):
+            print(f"assistant: {response.get('content', '')}")
+        else:
+            print(f"assistant: {response}")
 
     def _handle_command(self, line: str) -> bool:
         tokens = shlex.split(line)
@@ -127,17 +130,17 @@ class JkMemCli:
             return
 
         if action == "active_meds":
-            rows = self._graph.get_active_medications(target)
+            rows = self._graph.get_active_medications(target, user_id=self._user_id)
         elif action == "encounter":
-            record = self._graph.get_encounter_record(target)
+            record = self._graph.get_encounter_record(target, user_id=self._user_id)
             print(record)
             return
         elif action == "timeline":
             _, opts = self._parse_kv_args(args[1:])
             limit = int(opts.get("limit", "50"))
-            rows = self._graph.get_patient_timeline(target, limit=limit)
+            rows = self._graph.get_patient_timeline(target, user_id=self._user_id, limit=limit)
         elif action == "med_pairs":
-            rows = self._graph.get_medication_pairs(target)
+            rows = self._graph.get_medication_pairs(target, user_id=self._user_id)
         else:
             print("Unknown graph action.")
             return

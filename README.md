@@ -166,6 +166,10 @@ npm run dev
 | `JKMEM_USE_SQLITE` | Enable SQLite backend | `0` |
 | `JKMEM_USE_MEM0` | Enable Mem0 backend | `0` |
 | `JKMEM_SQLITE_PATH` | SQLite database path | `data/memory/memories.db` |
+| `JKMEM_API_KEYS` | Comma-separated API keys for backend auth | (optional) |
+| `JKMEM_CORS_ORIGINS` | Comma-separated CORS allowlist origins | `http://localhost:5173,...` |
+| `JKMEM_RETRIEVAL_LIMIT` | Max retrieved memory items per chat turn | `5` |
+| `JKMEM_SEARCH_FALLBACK_RECENT` | Fill empty search results with recent memory (`1`/`0`) | `0` |
 | `JKMEM_HOST` | Server host | `0.0.0.0` |
 | `JKMEM_PORT` | Server port | `8000` |
 
@@ -182,6 +186,9 @@ npm run dev
 ### `POST /api/chat`
 
 Send a message and receive a response with relevant memories.
+
+When `JKMEM_API_KEYS` is configured, include:
+- Header `x-api-key: <your-key>` or `Authorization: Bearer <your-key>`
 
 **Request:**
 ```json

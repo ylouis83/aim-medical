@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
@@ -55,13 +56,19 @@ class InMemoryBackend:
             if query_lower in entry["memory"].lower():
                 matches.append(entry)
         
-        # 2. Fallback / Fill up with recent if we have space (Simulation of Context)
-        # In a real vector DB, we'd always get results.
-        # Here we simulate "Relevant Context" by grabbing recent items if specific search fails.
-        if len(matches) < limit:
+        fallback_recent = os.getenv("JKMEM_SEARCH_FALLBACK_RECENT", "0") == "1"
+
+        # 2. Optional fallback with recent context.
+        if fallback_recent and len(matches) < limit:
+             fallback_entries = user_entries
+             if filters:
+                fallback_entries = [
+                    entry for entry in user_entries
+                    if all(entry.get(key) == value for key, value in filters.items())
+                ]
              # Get recent entries that aren't already matched
              # Reverse to get most recent
-             for entry in reversed(user_entries):
+             for entry in reversed(fallback_entries):
                 if entry not in matches:
                     matches.append(entry)
                     if len(matches) >= limit:
@@ -89,10 +96,51 @@ class SqliteBackend:
                     user_id TEXT NOT NULL,
                     memory TEXT NOT NULL,
                     metadata TEXT,
+                    patient_id TEXT,
+                    encounter_id TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            self._ensure_column(conn, "patient_id", "TEXT")
+            self._ensure_column(conn, "encounter_id", "TEXT")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memory_entries_user_id ON memory_entries(user_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memory_entries_user_patient ON memory_entries(user_id, patient_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memory_entries_user_encounter ON memory_entries(user_id, encounter_id)"
+            )
+            self._init_fts(conn)
+
+    def _ensure_column(self, conn: sqlite3.Connection, name: str, sql_type: str) -> None:
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(memory_entries)").fetchall()
+        }
+        if name not in columns:
+            conn.execute(f"ALTER TABLE memory_entries ADD COLUMN {name} {sql_type}")
+
+    def _init_fts(self, conn: sqlite3.Connection) -> None:
+        try:
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS memory_entries_fts
+                USING fts5(memory)
+                """
+            )
+            count = conn.execute("SELECT COUNT(*) FROM memory_entries_fts").fetchone()[0]
+            if count == 0:
+                conn.execute(
+                    """
+                    INSERT INTO memory_entries_fts(rowid, memory)
+                    SELECT id, memory FROM memory_entries
+                    """
+                )
+        except sqlite3.OperationalError:
+            # FTS5 can be unavailable on minimal sqlite builds.
+            return
 
     def add(
         self,
@@ -101,20 +149,70 @@ class SqliteBackend:
         metadata: Optional[Dict[str, Any]] = None,
         **_: Any,
     ) -> None:
-        entries = []
+        entries: List[tuple[str, str, str, Optional[str], Optional[str]]] = []
+        metadata_obj = metadata or {}
+        patient_id = metadata_obj.get("patient_id")
+        encounter_id = metadata_obj.get("encounter_id")
         for msg in messages:
             if msg.get("role") == "assistant":
                 content = msg.get("content", "")
                 if content:
-                    entries.append((user_id, content, json.dumps(metadata or {})))
+                    entries.append(
+                        (
+                            user_id,
+                            content,
+                            json.dumps(metadata_obj),
+                            str(patient_id) if patient_id is not None else None,
+                            str(encounter_id) if encounter_id is not None else None,
+                        )
+                    )
         if not entries:
             return
         with self._lock:
             with self._connect() as conn:
-                conn.executemany(
-                    "INSERT INTO memory_entries (user_id, memory, metadata) VALUES (?, ?, ?)",
-                    entries,
-                )
+                for entry in entries:
+                    cursor = conn.execute(
+                        """
+                        INSERT INTO memory_entries (user_id, memory, metadata, patient_id, encounter_id)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        entry,
+                    )
+                    row_id = cursor.lastrowid
+                    if row_id is None:
+                        continue
+                    try:
+                        conn.execute(
+                            "INSERT INTO memory_entries_fts(rowid, memory) VALUES (?, ?)",
+                            (row_id, entry[1]),
+                        )
+                    except sqlite3.OperationalError:
+                        # FTS not enabled in this sqlite build.
+                        pass
+
+    def _row_to_entry(self, row: tuple[Any, ...]) -> Dict[str, Any]:
+        _, row_user, memory, metadata_raw, patient_id, encounter_id = row
+        metadata_obj: Dict[str, Any] = {}
+        if metadata_raw:
+            try:
+                metadata_obj = json.loads(metadata_raw)
+            except json.JSONDecodeError:
+                metadata_obj = {}
+        entry: Dict[str, Any] = {
+            "user_id": row_user,
+            "memory": memory,
+            "metadata": metadata_obj,
+            "patient_id": patient_id,
+            "encounter_id": encounter_id,
+        }
+        entry.update(metadata_obj)
+        return entry
+
+    def _fts_query(self, query: str) -> Optional[str]:
+        tokens = re.findall(r"[A-Za-z0-9_\u4e00-\u9fff]+", query)
+        if not tokens:
+            return None
+        return " OR ".join(tokens)
 
     def search(
         self,
@@ -124,43 +222,81 @@ class SqliteBackend:
         filters: Optional[Dict[str, Any]] = None,
         **_: Any,
     ) -> Dict[str, Any]:
-        query_lower = query.lower()
+        filters = filters or {}
+        patient_filter = filters.get("patient_id")
+        encounter_filter = filters.get("encounter_id")
+        params: List[Any] = [user_id]
+        base_where = "m.user_id = ?"
+        if patient_filter is not None:
+            base_where += " AND m.patient_id = ?"
+            params.append(str(patient_filter))
+        if encounter_filter is not None:
+            base_where += " AND m.encounter_id = ?"
+            params.append(str(encounter_filter))
+
+        like_query = f"%{query.lower()}%"
+        result_rows: List[tuple[Any, ...]] = []
+
         with self._lock:
             with self._connect() as conn:
-                rows = conn.execute(
-                    "SELECT id, user_id, memory, metadata FROM memory_entries WHERE user_id = ? ORDER BY id",
-                    (user_id,),
-                ).fetchall()
+                fts_query = self._fts_query(query)
+                if fts_query:
+                    try:
+                        fts_rows = conn.execute(
+                            f"""
+                            SELECT m.id, m.user_id, m.memory, m.metadata, m.patient_id, m.encounter_id
+                            FROM memory_entries m
+                            JOIN memory_entries_fts f ON f.rowid = m.id
+                            WHERE {base_where} AND f.memory_entries_fts MATCH ?
+                            ORDER BY bm25(f), m.id DESC
+                            LIMIT ?
+                            """,
+                            params + [fts_query, limit],
+                        ).fetchall()
+                        result_rows.extend(fts_rows)
+                    except sqlite3.OperationalError:
+                        pass
 
-        entries: List[Dict[str, Any]] = []
-        for _, row_user, memory, metadata_raw in rows:
-            metadata_obj: Dict[str, Any] = {}
-            if metadata_raw:
-                try:
-                    metadata_obj = json.loads(metadata_raw)
-                except json.JSONDecodeError:
-                    metadata_obj = {}
-            entry: Dict[str, Any] = {"user_id": row_user, "memory": memory, "metadata": metadata_obj}
-            entry.update(metadata_obj)
-            entries.append(entry)
+                if len(result_rows) < limit:
+                    like_rows = conn.execute(
+                        f"""
+                        SELECT m.id, m.user_id, m.memory, m.metadata, m.patient_id, m.encounter_id
+                        FROM memory_entries m
+                        WHERE {base_where} AND lower(m.memory) LIKE ?
+                        ORDER BY m.id DESC
+                        LIMIT ?
+                        """,
+                        params + [like_query, limit],
+                    ).fetchall()
+                    existing_ids = {row[0] for row in result_rows}
+                    for row in like_rows:
+                        if row[0] not in existing_ids:
+                            result_rows.append(row)
+                            existing_ids.add(row[0])
 
-        if filters:
-            entries = [
-                entry
-                for entry in entries
-                if all(entry.get(key) == value for key, value in filters.items())
-            ]
+                if len(result_rows) < limit:
+                    fallback_recent = os.getenv("JKMEM_SEARCH_FALLBACK_RECENT", "0") == "1"
+                    if fallback_recent:
+                        fallback_rows = conn.execute(
+                            f"""
+                            SELECT m.id, m.user_id, m.memory, m.metadata, m.patient_id, m.encounter_id
+                            FROM memory_entries m
+                            WHERE {base_where}
+                            ORDER BY m.id DESC
+                            LIMIT ?
+                            """,
+                            params + [limit],
+                        ).fetchall()
+                        existing_ids = {row[0] for row in result_rows}
+                        for row in fallback_rows:
+                            if row[0] not in existing_ids:
+                                result_rows.append(row)
+                                existing_ids.add(row[0])
+                            if len(result_rows) >= limit:
+                                break
 
-        matches = [entry for entry in entries if query_lower in entry["memory"].lower()]
-
-        if len(matches) < limit:
-            for entry in reversed(entries):
-                if entry not in matches:
-                    matches.append(entry)
-                    if len(matches) >= limit:
-                        break
-
-        return {"results": matches[:limit]}
+        entries = [self._row_to_entry(row) for row in result_rows[:limit]]
+        return {"results": entries}
 
 
 class Mem0Backend:
@@ -169,6 +305,8 @@ class Mem0Backend:
 
         self._memory = Memory(config=build_mem0_config())
         self._cache = _build_cache()
+        self._user_versions: Dict[str, int] = {}
+        self._version_lock = threading.Lock()
 
     def add(
         self,
@@ -178,8 +316,8 @@ class Mem0Backend:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         result = self._memory.add(messages, user_id=user_id, metadata=metadata, **kwargs)
-        if self._cache:
-            self._cache.clear()
+        with self._version_lock:
+            self._user_versions[user_id] = self._user_versions.get(user_id, 0) + 1
         return result
 
     def search(
@@ -191,6 +329,8 @@ class Mem0Backend:
         threshold: Optional[float] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        with self._version_lock:
+            namespace_version = self._user_versions.get(user_id, 0)
         cache_key = None
         if self._cache:
             cache_key = _build_cache_key(
@@ -200,6 +340,7 @@ class Mem0Backend:
                 filters=filters,
                 threshold=threshold,
                 extra=kwargs,
+                namespace_version=namespace_version,
             )
             cached = self._cache.get(cache_key)
             if cached is not None:
@@ -218,11 +359,19 @@ class Mem0Backend:
 
 
 def _build_cache_key(
-    *, query: str, user_id: str, limit: int, filters: Optional[Dict[str, Any]], threshold: Optional[float], extra: Dict[str, Any]
+    *,
+    query: str,
+    user_id: str,
+    limit: int,
+    filters: Optional[Dict[str, Any]],
+    threshold: Optional[float],
+    extra: Dict[str, Any],
+    namespace_version: int = 0,
 ) -> str:
     payload = {
         "query": query,
         "user_id": user_id,
+        "namespace_version": namespace_version,
         "limit": limit,
         "filters": filters or {},
         "threshold": threshold,
@@ -263,7 +412,7 @@ def get_memory_backend() -> Any:
     if os.getenv("JKMEM_USE_SQLITE") == "1":
         return SqliteBackend()
 
-    if os.getenv("JKMEM_USE_MEM0", "1") == "1":
+    if os.getenv("JKMEM_USE_MEM0", "0") == "1":
         try:
             return Mem0Backend()
         except Exception as exc:

@@ -18,9 +18,9 @@ class TestAgentE2E(unittest.TestCase):
         agent = MemoryAgent(backend, _stub_llm)
 
         response = agent.respond("Hello", user_id="user_1")
-        self.assertEqual(response, "ok")
+        self.assertEqual(response["content"], "ok")
 
-        results = backend.search("ok", user_id="user_1")
+        results = backend.search("PatientStatement", user_id="user_1")
         self.assertGreaterEqual(len(results.get("results", [])), 1)
 
 

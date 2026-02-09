@@ -34,15 +34,22 @@ Metadata fields to include on every memory item:
 - `confidence`, `risk_level`
 
 ## Retrieval Strategy
-- Combine semantic vector search with metadata filters (patient_id, encounter_id).
+- Hybrid retrieval pipeline:
+  - Step 1: semantic/vector search with metadata filters (`patient_id`, `encounter_id`).
+  - Step 2: lexical rerank fallback for short or keyword-heavy queries.
+  - Step 3: graph context enrichment (active meds, timeline) when patient context exists.
+  - Step 4: response generation with uncertainty handling when context is insufficient.
 - Use graph queries for relationship-heavy questions (medication interactions, condition history).
-- Apply reranker only for long queries or ambiguous retrieval.
 
 ## Safety and Compliance Controls
 - Namespace isolation by `patient_id` / `user_id`.
 - Data minimization (store summaries, not raw transcripts by default).
 - Encryption at rest/in transit (deployment-specific).
 - Audit log via history DB, with explicit delete/rectify flows.
+- API protection:
+  - API key auth (`JKMEM_API_KEYS`) for backend endpoints.
+  - CORS allowlist (`JKMEM_CORS_ORIGINS`) instead of global wildcard.
+  - Generic error responses in API surface; details only in server logs.
 
 ## Phase Plan (Execution)
 - Phase 2: project structure, mem0 dependency, schema definitions.

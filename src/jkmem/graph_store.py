@@ -4,6 +4,27 @@ from typing import Any, Dict, List, Optional
 
 from jkmem.models import Document, Encounter, Medication, Observation, PatientProfile
 
+_SCOPE_DELIM = "::"
+
+
+def _scope_id(user_id: Optional[str], raw_id: Optional[str]) -> Optional[str]:
+    if raw_id is None:
+        return None
+    uid = user_id or "default"
+    if raw_id.startswith(f"{uid}{_SCOPE_DELIM}"):
+        return raw_id
+    return f"{uid}{_SCOPE_DELIM}{raw_id}"
+
+
+def _unscope_id(user_id: Optional[str], scoped_id: Optional[str]) -> Optional[str]:
+    if scoped_id is None:
+        return None
+    uid = user_id or "default"
+    prefix = f"{uid}{_SCOPE_DELIM}"
+    if scoped_id.startswith(prefix):
+        return scoped_id[len(prefix):]
+    return scoped_id
+
 
 @dataclass(frozen=True)
 class GraphConfig:
@@ -45,31 +66,33 @@ class GraphStore:
     def __exit__(self, exc_type, exc, tb) -> None:
         self.close()
 
-    def add_patient(self, profile: PatientProfile) -> None:
+    def add_patient(self, profile: PatientProfile, user_id: str = "default") -> None:
         raise NotImplementedError
 
-    def add_encounter(self, encounter: Encounter) -> None:
+    def add_encounter(self, encounter: Encounter, user_id: str = "default") -> None:
         raise NotImplementedError
 
-    def add_observation(self, observation: Observation) -> None:
+    def add_observation(self, observation: Observation, user_id: str = "default") -> None:
         raise NotImplementedError
 
-    def add_medication(self, medication: Medication) -> None:
+    def add_medication(self, medication: Medication, user_id: str = "default") -> None:
         raise NotImplementedError
 
-    def add_document(self, document: Document) -> None:
+    def add_document(self, document: Document, user_id: str = "default") -> None:
         raise NotImplementedError
 
-    def get_active_medications(self, patient_id: str) -> List[Dict[str, Any]]:
+    def get_active_medications(self, patient_id: str, user_id: str = "default") -> List[Dict[str, Any]]:
         raise NotImplementedError
 
-    def get_encounter_record(self, encounter_id: str) -> Dict[str, Any]:
+    def get_encounter_record(self, encounter_id: str, user_id: str = "default") -> Dict[str, Any]:
         raise NotImplementedError
 
-    def get_patient_timeline(self, patient_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+    def get_patient_timeline(
+        self, patient_id: str, user_id: str = "default", limit: int = 200
+    ) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
-    def get_medication_pairs(self, patient_id: str) -> List[Dict[str, Any]]:
+    def get_medication_pairs(self, patient_id: str, user_id: str = "default") -> List[Dict[str, Any]]:
         raise NotImplementedError
 
 
@@ -189,7 +212,8 @@ class KuzuGraphStore(GraphStore):
         if hasattr(self._db, "close"):
             self._db.close()
 
-    def add_patient(self, profile: PatientProfile) -> None:
+    def add_patient(self, profile: PatientProfile, user_id: str = "default") -> None:
+        scoped_patient_id = _scope_id(user_id, profile.patient_id)
         self._exec(
             """
             MERGE (p:Patient {patient_id: $patient_id})
@@ -198,14 +222,16 @@ class KuzuGraphStore(GraphStore):
                 p.sex = $sex
             """,
             {
-                "patient_id": profile.patient_id,
+                "patient_id": scoped_patient_id,
                 "name": profile.name,
                 "date_of_birth": profile.date_of_birth,
                 "sex": profile.sex,
             },
         )
 
-    def add_encounter(self, encounter: Encounter) -> None:
+    def add_encounter(self, encounter: Encounter, user_id: str = "default") -> None:
+        scoped_patient_id = _scope_id(user_id, encounter.patient_id)
+        scoped_encounter_id = _scope_id(user_id, encounter.encounter_id)
         created_at = encounter.metadata.created_at or encounter.start_time
         self._exec(
             """
@@ -215,7 +241,7 @@ class KuzuGraphStore(GraphStore):
                 e.end_time = $end_time
             """,
             {
-                "encounter_id": encounter.encounter_id,
+                "encounter_id": scoped_encounter_id,
                 "encounter_type": encounter.encounter_type,
                 "start_time": encounter.start_time,
                 "end_time": encounter.end_time,
@@ -229,13 +255,14 @@ class KuzuGraphStore(GraphStore):
             SET r.created_at = $created_at
             """,
             {
-                "patient_id": encounter.patient_id,
-                "encounter_id": encounter.encounter_id,
+                "patient_id": scoped_patient_id,
+                "encounter_id": scoped_encounter_id,
                 "created_at": created_at,
             },
         )
 
-    def add_observation(self, observation: Observation) -> None:
+    def add_observation(self, observation: Observation, user_id: str = "default") -> None:
+        scoped_observation_id = _scope_id(user_id, observation.observation_id)
         self._exec(
             """
             MERGE (o:Observation {observation_id: $observation_id})
@@ -247,7 +274,7 @@ class KuzuGraphStore(GraphStore):
                 o.observed_at = $observed_at
             """,
             {
-                "observation_id": observation.observation_id,
+                "observation_id": scoped_observation_id,
                 "category": observation.category.value,
                 "name": observation.name,
                 "value": observation.value,
@@ -257,16 +284,19 @@ class KuzuGraphStore(GraphStore):
             },
         )
         if observation.encounter_id:
+            scoped_encounter_id = _scope_id(user_id, observation.encounter_id)
             self._exec(
                 """
                 MATCH (e:Encounter {encounter_id: $encounter_id})
                 MATCH (o:Observation {observation_id: $observation_id})
                 MERGE (e)-[:HAS_OBSERVATION]->(o)
                 """,
-                {"encounter_id": observation.encounter_id, "observation_id": observation.observation_id},
+                {"encounter_id": scoped_encounter_id, "observation_id": scoped_observation_id},
             )
 
-    def add_medication(self, medication: Medication) -> None:
+    def add_medication(self, medication: Medication, user_id: str = "default") -> None:
+        scoped_medication_id = _scope_id(user_id, medication.medication_id)
+        scoped_patient_id = _scope_id(user_id, medication.patient_id)
         self._exec(
             """
             MERGE (m:Medication {medication_id: $medication_id})
@@ -278,7 +308,7 @@ class KuzuGraphStore(GraphStore):
                 m.end_date = $end_date
             """,
             {
-                "medication_id": medication.medication_id,
+                "medication_id": scoped_medication_id,
                 "name": medication.name,
                 "indication": medication.indication,
                 "prescriber": medication.prescriber,
@@ -288,13 +318,14 @@ class KuzuGraphStore(GraphStore):
             },
         )
         if medication.encounter_id:
+            scoped_encounter_id = _scope_id(user_id, medication.encounter_id)
             self._exec(
                 """
                 MATCH (e:Encounter {encounter_id: $encounter_id})
                 MATCH (m:Medication {medication_id: $medication_id})
                 MERGE (e)-[:HAS_MEDICATION]->(m)
                 """,
-                {"encounter_id": medication.encounter_id, "medication_id": medication.medication_id},
+                {"encounter_id": scoped_encounter_id, "medication_id": scoped_medication_id},
             )
         prescribed_at = medication.start_date or medication.metadata.created_at
         self._exec(
@@ -306,14 +337,16 @@ class KuzuGraphStore(GraphStore):
                 r.indication = $indication
             """,
             {
-                "patient_id": medication.patient_id,
-                "medication_id": medication.medication_id,
+                "patient_id": scoped_patient_id,
+                "medication_id": scoped_medication_id,
                 "prescribed_at": prescribed_at,
                 "indication": medication.indication,
             },
         )
 
-    def add_document(self, document: Document) -> None:
+    def add_document(self, document: Document, user_id: str = "default") -> None:
+        scoped_document_id = _scope_id(user_id, document.document_id)
+        scoped_patient_id = _scope_id(user_id, document.patient_id)
         self._exec(
             """
             MERGE (d:Document {document_id: $document_id})
@@ -322,20 +355,21 @@ class KuzuGraphStore(GraphStore):
                 d.extracted_at = $extracted_at
             """,
             {
-                "document_id": document.document_id,
+                "document_id": scoped_document_id,
                 "doc_type": document.doc_type.value,
                 "title": document.title,
                 "extracted_at": document.extracted_at,
             },
         )
         if document.encounter_id:
+            scoped_encounter_id = _scope_id(user_id, document.encounter_id)
             self._exec(
                 """
                 MATCH (e:Encounter {encounter_id: $encounter_id})
                 MATCH (d:Document {document_id: $document_id})
                 MERGE (e)-[:HAS_DOCUMENT]->(d)
                 """,
-                {"encounter_id": document.encounter_id, "document_id": document.document_id},
+                {"encounter_id": scoped_encounter_id, "document_id": scoped_document_id},
             )
         else:
             self._exec(
@@ -344,11 +378,12 @@ class KuzuGraphStore(GraphStore):
                 MATCH (d:Document {document_id: $document_id})
                 MERGE (p)-[:HAS_DOCUMENT_DIRECT]->(d)
                 """,
-                {"patient_id": document.patient_id, "document_id": document.document_id},
+                {"patient_id": scoped_patient_id, "document_id": scoped_document_id},
             )
 
-    def get_active_medications(self, patient_id: str) -> List[Dict[str, Any]]:
-        return self._fetch(
+    def get_active_medications(self, patient_id: str, user_id: str = "default") -> List[Dict[str, Any]]:
+        scoped_patient_id = _scope_id(user_id, patient_id)
+        rows = self._fetch(
             """
             MATCH (p:Patient {patient_id: $patient_id})-[:TAKES_MEDICATION]->(m:Medication)
             WHERE m.status = $status
@@ -360,10 +395,14 @@ class KuzuGraphStore(GraphStore):
                    m.start_date AS start_date,
                    m.end_date AS end_date
             """,
-            {"patient_id": patient_id, "status": "active"},
+            {"patient_id": scoped_patient_id, "status": "active"},
         )
+        for row in rows:
+            row["medication_id"] = _unscope_id(user_id, row.get("medication_id"))
+        return rows
 
-    def get_encounter_record(self, encounter_id: str) -> Dict[str, Any]:
+    def get_encounter_record(self, encounter_id: str, user_id: str = "default") -> Dict[str, Any]:
+        scoped_encounter_id = _scope_id(user_id, encounter_id)
         encounter_rows = self._fetch(
             """
             MATCH (e:Encounter {encounter_id: $encounter_id})
@@ -372,7 +411,7 @@ class KuzuGraphStore(GraphStore):
                    e.start_time AS start_time,
                    e.end_time AS end_time
             """,
-            {"encounter_id": encounter_id},
+            {"encounter_id": scoped_encounter_id},
         )
         observations = self._fetch(
             """
@@ -385,7 +424,7 @@ class KuzuGraphStore(GraphStore):
                    o.unit AS unit,
                    o.observed_at AS observed_at
             """,
-            {"encounter_id": encounter_id},
+            {"encounter_id": scoped_encounter_id},
         )
         medications = self._fetch(
             """
@@ -398,7 +437,7 @@ class KuzuGraphStore(GraphStore):
                    m.start_date AS start_date,
                    m.end_date AS end_date
             """,
-            {"encounter_id": encounter_id},
+            {"encounter_id": scoped_encounter_id},
         )
         documents = self._fetch(
             """
@@ -408,8 +447,16 @@ class KuzuGraphStore(GraphStore):
                    d.title AS title,
                    d.extracted_at AS extracted_at
             """,
-            {"encounter_id": encounter_id},
+            {"encounter_id": scoped_encounter_id},
         )
+        if encounter_rows:
+            encounter_rows[0]["encounter_id"] = _unscope_id(user_id, encounter_rows[0].get("encounter_id"))
+        for row in observations:
+            row["observation_id"] = _unscope_id(user_id, row.get("observation_id"))
+        for row in medications:
+            row["medication_id"] = _unscope_id(user_id, row.get("medication_id"))
+        for row in documents:
+            row["document_id"] = _unscope_id(user_id, row.get("document_id"))
         return {
             "encounter": encounter_rows[0] if encounter_rows else None,
             "observations": observations,
@@ -417,8 +464,11 @@ class KuzuGraphStore(GraphStore):
             "documents": documents,
         }
 
-    def get_patient_timeline(self, patient_id: str, limit: int = 200) -> List[Dict[str, Any]]:
-        return self._fetch(
+    def get_patient_timeline(
+        self, patient_id: str, user_id: str = "default", limit: int = 200
+    ) -> List[Dict[str, Any]]:
+        scoped_patient_id = _scope_id(user_id, patient_id)
+        rows = self._fetch(
             """
             MATCH (p:Patient {patient_id: $patient_id})-[:HAS_ENCOUNTER]->(e:Encounter)
             RETURN 'encounter' AS event_type,
@@ -437,11 +487,15 @@ class KuzuGraphStore(GraphStore):
             ORDER BY event_time DESC
             LIMIT $limit
             """,
-            {"patient_id": patient_id, "limit": limit},
+            {"patient_id": scoped_patient_id, "limit": limit},
         )
+        for row in rows:
+            row["ref_id"] = _unscope_id(user_id, row.get("ref_id"))
+        return rows
 
-    def get_medication_pairs(self, patient_id: str) -> List[Dict[str, Any]]:
-        return self._fetch(
+    def get_medication_pairs(self, patient_id: str, user_id: str = "default") -> List[Dict[str, Any]]:
+        scoped_patient_id = _scope_id(user_id, patient_id)
+        rows = self._fetch(
             """
             MATCH (p:Patient {patient_id: $patient_id})-[:TAKES_MEDICATION]->(m1:Medication)
             MATCH (p)-[:TAKES_MEDICATION]->(m2:Medication)
@@ -451,8 +505,12 @@ class KuzuGraphStore(GraphStore):
                    m2.medication_id AS medication_b_id,
                    m2.name AS medication_b_name
             """,
-            {"patient_id": patient_id},
+            {"patient_id": scoped_patient_id},
         )
+        for row in rows:
+            row["medication_a_id"] = _unscope_id(user_id, row.get("medication_a_id"))
+            row["medication_b_id"] = _unscope_id(user_id, row.get("medication_b_id"))
+        return rows
 
 
 class Neo4jGraphStore(GraphStore):
@@ -498,7 +556,8 @@ class Neo4jGraphStore(GraphStore):
     def close(self) -> None:
         self._driver.close()
 
-    def add_patient(self, profile: PatientProfile) -> None:
+    def add_patient(self, profile: PatientProfile, user_id: str = "default") -> None:
+        scoped_patient_id = _scope_id(user_id, profile.patient_id)
         self._execute(
             """
             MERGE (p:Patient {patient_id: $patient_id})
@@ -507,14 +566,16 @@ class Neo4jGraphStore(GraphStore):
                 p.sex = $sex
             """,
             {
-                "patient_id": profile.patient_id,
+                "patient_id": scoped_patient_id,
                 "name": profile.name,
                 "date_of_birth": profile.date_of_birth,
                 "sex": profile.sex,
             },
         )
 
-    def add_encounter(self, encounter: Encounter) -> None:
+    def add_encounter(self, encounter: Encounter, user_id: str = "default") -> None:
+        scoped_patient_id = _scope_id(user_id, encounter.patient_id)
+        scoped_encounter_id = _scope_id(user_id, encounter.encounter_id)
         created_at = encounter.metadata.created_at or encounter.start_time
         self._execute(
             """
@@ -524,7 +585,7 @@ class Neo4jGraphStore(GraphStore):
                 e.end_time = $end_time
             """,
             {
-                "encounter_id": encounter.encounter_id,
+                "encounter_id": scoped_encounter_id,
                 "encounter_type": encounter.encounter_type,
                 "start_time": encounter.start_time,
                 "end_time": encounter.end_time,
@@ -538,13 +599,14 @@ class Neo4jGraphStore(GraphStore):
             SET r.created_at = $created_at
             """,
             {
-                "patient_id": encounter.patient_id,
-                "encounter_id": encounter.encounter_id,
+                "patient_id": scoped_patient_id,
+                "encounter_id": scoped_encounter_id,
                 "created_at": created_at,
             },
         )
 
-    def add_observation(self, observation: Observation) -> None:
+    def add_observation(self, observation: Observation, user_id: str = "default") -> None:
+        scoped_observation_id = _scope_id(user_id, observation.observation_id)
         self._execute(
             """
             MERGE (o:Observation {observation_id: $observation_id})
@@ -556,7 +618,7 @@ class Neo4jGraphStore(GraphStore):
                 o.observed_at = $observed_at
             """,
             {
-                "observation_id": observation.observation_id,
+                "observation_id": scoped_observation_id,
                 "category": observation.category.value,
                 "name": observation.name,
                 "value": observation.value,
@@ -566,16 +628,19 @@ class Neo4jGraphStore(GraphStore):
             },
         )
         if observation.encounter_id:
+            scoped_encounter_id = _scope_id(user_id, observation.encounter_id)
             self._execute(
                 """
                 MATCH (e:Encounter {encounter_id: $encounter_id})
                 MATCH (o:Observation {observation_id: $observation_id})
                 MERGE (e)-[:HAS_OBSERVATION]->(o)
                 """,
-                {"encounter_id": observation.encounter_id, "observation_id": observation.observation_id},
+                {"encounter_id": scoped_encounter_id, "observation_id": scoped_observation_id},
             )
 
-    def add_medication(self, medication: Medication) -> None:
+    def add_medication(self, medication: Medication, user_id: str = "default") -> None:
+        scoped_medication_id = _scope_id(user_id, medication.medication_id)
+        scoped_patient_id = _scope_id(user_id, medication.patient_id)
         self._execute(
             """
             MERGE (m:Medication {medication_id: $medication_id})
@@ -587,7 +652,7 @@ class Neo4jGraphStore(GraphStore):
                 m.end_date = $end_date
             """,
             {
-                "medication_id": medication.medication_id,
+                "medication_id": scoped_medication_id,
                 "name": medication.name,
                 "indication": medication.indication,
                 "prescriber": medication.prescriber,
@@ -597,13 +662,14 @@ class Neo4jGraphStore(GraphStore):
             },
         )
         if medication.encounter_id:
+            scoped_encounter_id = _scope_id(user_id, medication.encounter_id)
             self._execute(
                 """
                 MATCH (e:Encounter {encounter_id: $encounter_id})
                 MATCH (m:Medication {medication_id: $medication_id})
                 MERGE (e)-[:HAS_MEDICATION]->(m)
                 """,
-                {"encounter_id": medication.encounter_id, "medication_id": medication.medication_id},
+                {"encounter_id": scoped_encounter_id, "medication_id": scoped_medication_id},
             )
         prescribed_at = medication.start_date or medication.metadata.created_at
         self._execute(
@@ -615,14 +681,16 @@ class Neo4jGraphStore(GraphStore):
                 r.indication = $indication
             """,
             {
-                "patient_id": medication.patient_id,
-                "medication_id": medication.medication_id,
+                "patient_id": scoped_patient_id,
+                "medication_id": scoped_medication_id,
                 "prescribed_at": prescribed_at,
                 "indication": medication.indication,
             },
         )
 
-    def add_document(self, document: Document) -> None:
+    def add_document(self, document: Document, user_id: str = "default") -> None:
+        scoped_document_id = _scope_id(user_id, document.document_id)
+        scoped_patient_id = _scope_id(user_id, document.patient_id)
         self._execute(
             """
             MERGE (d:Document {document_id: $document_id})
@@ -631,20 +699,21 @@ class Neo4jGraphStore(GraphStore):
                 d.extracted_at = $extracted_at
             """,
             {
-                "document_id": document.document_id,
+                "document_id": scoped_document_id,
                 "doc_type": document.doc_type.value,
                 "title": document.title,
                 "extracted_at": document.extracted_at,
             },
         )
         if document.encounter_id:
+            scoped_encounter_id = _scope_id(user_id, document.encounter_id)
             self._execute(
                 """
                 MATCH (e:Encounter {encounter_id: $encounter_id})
                 MATCH (d:Document {document_id: $document_id})
                 MERGE (e)-[:HAS_DOCUMENT]->(d)
                 """,
-                {"encounter_id": document.encounter_id, "document_id": document.document_id},
+                {"encounter_id": scoped_encounter_id, "document_id": scoped_document_id},
             )
         else:
             self._execute(
@@ -653,11 +722,12 @@ class Neo4jGraphStore(GraphStore):
                 MATCH (d:Document {document_id: $document_id})
                 MERGE (p)-[:HAS_DOCUMENT_DIRECT]->(d)
                 """,
-                {"patient_id": document.patient_id, "document_id": document.document_id},
+                {"patient_id": scoped_patient_id, "document_id": scoped_document_id},
             )
 
-    def get_active_medications(self, patient_id: str) -> List[Dict[str, Any]]:
-        return self._fetch(
+    def get_active_medications(self, patient_id: str, user_id: str = "default") -> List[Dict[str, Any]]:
+        scoped_patient_id = _scope_id(user_id, patient_id)
+        rows = self._fetch(
             """
             MATCH (p:Patient {patient_id: $patient_id})-[:TAKES_MEDICATION]->(m:Medication)
             WHERE m.status = $status
@@ -669,10 +739,14 @@ class Neo4jGraphStore(GraphStore):
                    m.start_date AS start_date,
                    m.end_date AS end_date
             """,
-            {"patient_id": patient_id, "status": "active"},
+            {"patient_id": scoped_patient_id, "status": "active"},
         )
+        for row in rows:
+            row["medication_id"] = _unscope_id(user_id, row.get("medication_id"))
+        return rows
 
-    def get_encounter_record(self, encounter_id: str) -> Dict[str, Any]:
+    def get_encounter_record(self, encounter_id: str, user_id: str = "default") -> Dict[str, Any]:
+        scoped_encounter_id = _scope_id(user_id, encounter_id)
         encounter_rows = self._fetch(
             """
             MATCH (e:Encounter {encounter_id: $encounter_id})
@@ -681,7 +755,7 @@ class Neo4jGraphStore(GraphStore):
                    e.start_time AS start_time,
                    e.end_time AS end_time
             """,
-            {"encounter_id": encounter_id},
+            {"encounter_id": scoped_encounter_id},
         )
         observations = self._fetch(
             """
@@ -694,7 +768,7 @@ class Neo4jGraphStore(GraphStore):
                    o.unit AS unit,
                    o.observed_at AS observed_at
             """,
-            {"encounter_id": encounter_id},
+            {"encounter_id": scoped_encounter_id},
         )
         medications = self._fetch(
             """
@@ -707,7 +781,7 @@ class Neo4jGraphStore(GraphStore):
                    m.start_date AS start_date,
                    m.end_date AS end_date
             """,
-            {"encounter_id": encounter_id},
+            {"encounter_id": scoped_encounter_id},
         )
         documents = self._fetch(
             """
@@ -717,8 +791,16 @@ class Neo4jGraphStore(GraphStore):
                    d.title AS title,
                    d.extracted_at AS extracted_at
             """,
-            {"encounter_id": encounter_id},
+            {"encounter_id": scoped_encounter_id},
         )
+        if encounter_rows:
+            encounter_rows[0]["encounter_id"] = _unscope_id(user_id, encounter_rows[0].get("encounter_id"))
+        for row in observations:
+            row["observation_id"] = _unscope_id(user_id, row.get("observation_id"))
+        for row in medications:
+            row["medication_id"] = _unscope_id(user_id, row.get("medication_id"))
+        for row in documents:
+            row["document_id"] = _unscope_id(user_id, row.get("document_id"))
         return {
             "encounter": encounter_rows[0] if encounter_rows else None,
             "observations": observations,
@@ -726,8 +808,11 @@ class Neo4jGraphStore(GraphStore):
             "documents": documents,
         }
 
-    def get_patient_timeline(self, patient_id: str, limit: int = 200) -> List[Dict[str, Any]]:
-        return self._fetch(
+    def get_patient_timeline(
+        self, patient_id: str, user_id: str = "default", limit: int = 200
+    ) -> List[Dict[str, Any]]:
+        scoped_patient_id = _scope_id(user_id, patient_id)
+        rows = self._fetch(
             """
             MATCH (p:Patient {patient_id: $patient_id})-[:HAS_ENCOUNTER]->(e:Encounter)
             RETURN 'encounter' AS event_type,
@@ -746,11 +831,15 @@ class Neo4jGraphStore(GraphStore):
             ORDER BY event_time DESC
             LIMIT $limit
             """,
-            {"patient_id": patient_id, "limit": limit},
+            {"patient_id": scoped_patient_id, "limit": limit},
         )
+        for row in rows:
+            row["ref_id"] = _unscope_id(user_id, row.get("ref_id"))
+        return rows
 
-    def get_medication_pairs(self, patient_id: str) -> List[Dict[str, Any]]:
-        return self._fetch(
+    def get_medication_pairs(self, patient_id: str, user_id: str = "default") -> List[Dict[str, Any]]:
+        scoped_patient_id = _scope_id(user_id, patient_id)
+        rows = self._fetch(
             """
             MATCH (p:Patient {patient_id: $patient_id})-[:TAKES_MEDICATION]->(m1:Medication)
             MATCH (p)-[:TAKES_MEDICATION]->(m2:Medication)
@@ -760,8 +849,12 @@ class Neo4jGraphStore(GraphStore):
                    m2.medication_id AS medication_b_id,
                    m2.name AS medication_b_name
             """,
-            {"patient_id": patient_id},
+            {"patient_id": scoped_patient_id},
         )
+        for row in rows:
+            row["medication_a_id"] = _unscope_id(user_id, row.get("medication_a_id"))
+            row["medication_b_id"] = _unscope_id(user_id, row.get("medication_b_id"))
+        return rows
 
 
 def get_graph_store() -> Optional[GraphStore]:

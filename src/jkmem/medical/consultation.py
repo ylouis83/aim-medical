@@ -37,8 +37,8 @@ class ConsultationService:
 
         if self._graph:
             profile = PatientProfile(patient_id=patient_id)
-            self._graph.add_patient(profile)
-            self._graph.add_encounter(encounter)
+            self._graph.add_patient(profile, user_id=user_id)
+            self._graph.add_encounter(encounter, user_id=user_id)
 
         metadata = build_metadata(
             user_id=user_id,

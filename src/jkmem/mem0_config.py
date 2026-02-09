@@ -184,6 +184,10 @@ def _build_graph_config(env: Mem0Env) -> GraphStoreConfig:
 
 def build_mem0_config() -> MemoryConfig:
     env = _load_bailian_env()
+    if not env.api_key:
+        raise RuntimeError(
+            "Missing Bailian API key. Set JKMEM_BAILIAN_API_KEY or DASHSCOPE_API_KEY."
+        )
     history_path = os.getenv("JKMEM_MEM0_HISTORY_DB", "data/mem0/history.db")
     os.makedirs(os.path.dirname(history_path), exist_ok=True)
 
