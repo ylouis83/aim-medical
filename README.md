@@ -1,7 +1,7 @@
 # JKMem - AI Medical Memory System
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0-blue.svg" alt="Version 1.0">
+  <img src="https://img.shields.io/badge/version-1.1-blue.svg" alt="Version 1.1">
   <img src="https://img.shields.io/badge/python-3.10+-green.svg" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/license-MIT-orange.svg" alt="MIT License">
 </p>
@@ -281,6 +281,15 @@ pytest tests/
 ```
 
 ## 📝 Changelog
+
+### v1.1.0 (2026-02-09)
+- Added API key authentication and CORS allowlist controls.
+- Added safer chat memory write policy (sanitized patient statements by default).
+- Improved retrieval quality with metadata-aware retrieval + lexical rerank + graph context enrichment.
+- Enforced graph data isolation using user-scoped IDs.
+- Improved report parsing robustness (CN/EN delimiters, category inference, reference range extraction).
+- Optimized storage and caching behavior (SQLite filtering/indexing/FTS fallback controls, user-scoped cache invalidation).
+- Added/updated tests and documentation for the new security and retrieval behavior.
 
 ### v1.0.0 (2024-12-31)
 - Initial release
