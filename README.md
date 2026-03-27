@@ -282,6 +282,12 @@ pytest tests/
 
 ## 📝 Changelog
 
+### v1.2.0 (2026-03-27)
+- Ported Memo-style memory lifecycle primitives into `aim-medical`, including deduplication, tiered L0/L1 summaries, hotness scoring, and active/cold/archived states.
+- Added memory management APIs for direct search, recent memory inspection, stats, and lifecycle maintenance.
+- Updated agent retrieval formatting to prefer concise summaries over raw long-form memory text.
+- Added regression tests for deduplication, summary generation, stats, and the new memory API surface.
+
 ### v1.1.0 (2026-02-09)
 - Added API key authentication and CORS allowlist controls.
 - Added safer chat memory write policy (sanitized patient statements by default).

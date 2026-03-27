@@ -22,7 +22,17 @@ def _tokenize(text: str) -> set[str]:
 
 
 def _score_entry(query_tokens: set[str], entry: Dict[str, Any]) -> float:
-    text = str(entry.get("memory") or entry.get("data") or entry.get("text") or "")
+    text = " ".join(
+        str(part)
+        for part in (
+            entry.get("memory"),
+            entry.get("l1_summary"),
+            entry.get("l0_summary"),
+            entry.get("data"),
+            entry.get("text"),
+        )
+        if part
+    )
     if not text:
         return 0.0
     entry_tokens = _tokenize(text)
@@ -45,7 +55,13 @@ def _format_memories(memories: Any) -> str:
 
     lines = []
     for entry in results:
-        text = entry.get("memory") or entry.get("data") or entry.get("text")
+        text = (
+            entry.get("l1_summary")
+            or entry.get("l0_summary")
+            or entry.get("memory")
+            or entry.get("data")
+            or entry.get("text")
+        )
         if text:
             lines.append(f"- {text}")
 
