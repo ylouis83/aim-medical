@@ -10,6 +10,7 @@ from jkmem.medical.utils import build_metadata, compact_parts
 from jkmem.models import (
     Document,
     DocumentType,
+    Encounter,
     MemoryMetadata,
     Observation,
     ObservationCategory,
@@ -155,6 +156,23 @@ class ReportService:
 
         if self._graph:
             self._graph.add_patient(PatientProfile(patient_id=patient_id), user_id=user_id)
+            if encounter_id:
+                self._graph.add_encounter(
+                    Encounter(
+                        encounter_id=encounter_id,
+                        patient_id=patient_id,
+                        encounter_type="report_import",
+                        start_time=extracted_at,
+                        metadata=MemoryMetadata(
+                            patient_id=patient_id,
+                            encounter_id=encounter_id,
+                            source_type=SourceType.REPORT,
+                            source_id=document.document_id,
+                            created_at=extracted_at,
+                        ),
+                    ),
+                    user_id=user_id,
+                )
             self._graph.add_document(document, user_id=user_id)
             for observation in observations:
                 self._graph.add_observation(observation, user_id=user_id)

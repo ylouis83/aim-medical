@@ -26,6 +26,7 @@ class TestServerSecurity(unittest.TestCase):
         self._old_api_keys = os.environ.get("JKMEM_API_KEYS")
         os.environ["JKMEM_API_KEYS"] = "test-key"
         server.agent = _StubAgent()
+        server.memory_backend = object()
         self.client = TestClient(server.app)
 
     def tearDown(self) -> None:
@@ -48,6 +49,16 @@ class TestServerSecurity(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["response"], "ok")
+
+    def test_health_reports_error_when_core_services_are_missing(self) -> None:
+        server.agent = None
+        server.memory_backend = None
+
+        resp = self.client.get("/health")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["status"], "error")
+        self.assertFalse(resp.json()["agent_initialized"])
 
 
 if __name__ == "__main__":

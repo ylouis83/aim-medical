@@ -57,6 +57,7 @@ agent: Optional[MemoryAgent] = None
 report_service: Optional[ReportService] = None
 graph_store: Optional[Any] = None
 memory_backend: Optional[Any] = None
+startup_error: Optional[str] = None
 
 class ChatRequest(BaseModel):
     message: str
@@ -67,6 +68,7 @@ class ReportRequest(BaseModel):
     report_text: str
     user_id: str = "default"
     patient_id: str
+    encounter_id: Optional[str] = None
     title: Optional[str] = None
 
 
@@ -116,7 +118,8 @@ def _require_memory_capability(method_name: str) -> Any:
 
 @app.on_event("startup")
 async def startup_event():
-    global agent, report_service, graph_store, memory_backend
+    global agent, report_service, graph_store, memory_backend, startup_error
+    startup_error = None
     try:
         memory_backend = get_memory_backend()
         try:
@@ -129,7 +132,12 @@ async def startup_event():
         agent = MemoryAgent(memory=memory_backend, llm_fn=call_llm, graph_store=graph_store)
         report_service = ReportService(memory_backend=memory_backend, graph_store=graph_store)
         logger.info("Backend initialized successfully.")
-    except Exception:
+    except Exception as exc:
+        agent = None
+        report_service = None
+        graph_store = None
+        memory_backend = None
+        startup_error = str(exc)
         logger.exception("Error initializing backend")
 
 
@@ -141,10 +149,13 @@ async def shutdown_event():
 @app.get("/health")
 async def health_check():
     backend = memory_backend
+    core_ready = agent is not None and backend is not None and report_service is not None
     return {
-        "status": "ok",
+        "status": "ok" if core_ready and startup_error is None else "error",
         "agent_initialized": agent is not None,
+        "report_service_initialized": report_service is not None,
         "auth_enabled": bool(_load_api_keys()),
+        "startup_error": startup_error,
         "memory_backend": backend.__class__.__name__ if backend is not None else None,
         "memory_features": {
             "search": backend is not None and hasattr(backend, "search"),
@@ -299,6 +310,7 @@ async def upload_report(
             user_id=request.user_id,
             report_text=request.report_text,
             patient_id=request.patient_id,
+            encounter_id=request.encounter_id,
             # document_id can be auto-generated
         )
         return {"status": "success", "data": result}

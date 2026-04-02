@@ -20,8 +20,32 @@ class TestAgentE2E(unittest.TestCase):
         response = agent.respond("Hello", user_id="user_1")
         self.assertEqual(response["content"], "ok")
 
-        results = backend.search("PatientStatement", user_id="user_1")
-        self.assertGreaterEqual(len(results.get("results", [])), 1)
+    def test_clinician_prompt_is_not_persisted_as_patient_statement(self) -> None:
+        backend = InMemoryBackend()
+        agent = MemoryAgent(backend, _stub_llm)
+
+        agent.respond(
+            "What medications is patient_1 taking?",
+            user_id="doctor_1",
+            metadata={"patient_id": "patient_1", "actor_role": "clinician"},
+        )
+
+        results = backend.list_recent(user_id="doctor_1", filters={"patient_id": "patient_1"})
+        self.assertEqual(len(results.get("results", [])), 0)
+
+    def test_patient_prompt_can_be_persisted_when_explicitly_marked(self) -> None:
+        backend = InMemoryBackend()
+        agent = MemoryAgent(backend, _stub_llm)
+
+        agent.respond(
+            "I have had chest pain for two days",
+            user_id="patient_user",
+            metadata={"patient_id": "patient_1", "actor_role": "patient"},
+        )
+
+        results = backend.search("chest pain", user_id="patient_user", filters={"patient_id": "patient_1"})
+        self.assertEqual(len(results.get("results", [])), 1)
+        self.assertEqual(results["results"][0]["actor_role"], "patient")
 
 
 if __name__ == "__main__":

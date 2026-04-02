@@ -88,6 +88,21 @@ def _safe_chat_memory_text(message: str) -> Optional[str]:
     return f"PatientStatement: {cleaned[:500]}"
 
 
+def _actor_role_value(metadata: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not metadata:
+        return None
+    actor_role = metadata.get("actor_role")
+    if actor_role is None:
+        return None
+    if hasattr(actor_role, "value"):
+        actor_role = actor_role.value
+    return str(actor_role).strip().lower() or None
+
+
+def _should_persist_chat_memory(metadata: Optional[Dict[str, Any]]) -> bool:
+    return _actor_role_value(metadata) == "patient"
+
+
 def _resolve_patient_id(metadata: Optional[Dict[str, Any]], filters: Optional[Dict[str, Any]]) -> Optional[str]:
     if filters and filters.get("patient_id"):
         return str(filters["patient_id"])
@@ -156,7 +171,7 @@ class MemoryAgent:
         )
         response = self._llm_fn(system_prompt, message)
 
-        safe_text = _safe_chat_memory_text(message)
+        safe_text = _safe_chat_memory_text(message) if _should_persist_chat_memory(metadata) else None
         if safe_text:
             safe_metadata = dict(metadata or {})
             safe_metadata.setdefault("source_type", "chat")

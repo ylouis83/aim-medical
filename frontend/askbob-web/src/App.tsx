@@ -1,19 +1,39 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, FileText, User, Activity, Bot, Plus, MessageSquare, Heart, TestTube, Users, Pill } from 'lucide-react';
+import { Send, FileText, User, Activity, Bot, Plus, MessageSquare, Heart, TestTube, Users, Pill, type LucideIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { chatWithAgent, uploadReport } from './api';
+import { chatWithAgent, uploadReport, type MemorySummary } from './api';
 import './index.css';
+
+interface PatientContext {
+  id: string;
+  displayName: string;
+  department: string;
+  encounterId?: string;
+}
+
+interface AppProps {
+  initialPatient?: PatientContext;
+  currentUserId?: string;
+}
 
 interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: Date;
-  memories?: any[];
+  memories?: MemorySummary[];
 }
 
+const DEFAULT_PATIENT: PatientContext = {
+  id: 'patient_001',
+  displayName: '患者 #001',
+  department: '心内科',
+};
+
+const DEFAULT_USER_ID = 'doctor_liu';
+
 // Memory categorization helper
-const categorizeMemory = (mem: any): { label: string; labelZh: string; bgClass: string; icon: any } => {
+const categorizeMemory = (mem: MemorySummary): { label: string; labelZh: string; bgClass: string; icon: LucideIcon } => {
   const content = (mem.memory || mem.text || '').toLowerCase();
   const sourceType = mem.source_type || mem.metadata?.source_type || '';
 
@@ -46,7 +66,8 @@ const categorizeMemory = (mem: any): { label: string; labelZh: string; bgClass: 
   return { label: 'CONVERSATION', labelZh: '对话记录', bgClass: 'bg-gray-800/50 text-gray-300 border-gray-700/50', icon: MessageSquare };
 };
 
-function App() {
+function App({ initialPatient = DEFAULT_PATIENT, currentUserId = DEFAULT_USER_ID }: AppProps) {
+  const [currentPatient] = useState<PatientContext>(initialPatient);
   const [messages, setMessages] = useState<Message[]>([
     {
       id: '1',
@@ -82,7 +103,12 @@ function App() {
     setIsLoading(true);
 
     try {
-      const response = await chatWithAgent(input);
+      const response = await chatWithAgent(input, {
+        userId: currentUserId,
+        patientId: currentPatient.id,
+        encounterId: currentPatient.encounterId,
+        actorRole: 'clinician',
+      });
       const botMsg: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
@@ -91,7 +117,7 @@ function App() {
         memories: response.memories
       };
       setMessages(prev => [...prev, botMsg]);
-    } catch (err) {
+    } catch {
       setMessages(prev => [...prev, {
         id: Date.now().toString(),
         role: 'assistant',
@@ -106,7 +132,11 @@ function App() {
   const handleUpload = async () => {
     if (!reportText.trim()) return;
     try {
-      await uploadReport(reportText, 'patient_001');
+      await uploadReport(reportText, {
+        userId: currentUserId,
+        patientId: currentPatient.id,
+        encounterId: currentPatient.encounterId,
+      });
       const successMsg: Message = {
         id: Date.now().toString(),
         role: 'assistant',
@@ -116,7 +146,7 @@ function App() {
       setMessages(prev => [...prev, successMsg]);
       setIsUploadOpen(false);
       setReportText('');
-    } catch (err) {
+    } catch {
       alert("报告上传失败");
     }
   };
@@ -140,8 +170,8 @@ function App() {
                 <User size={20} />
               </div>
               <div>
-                <p className="font-semibold text-sm">患者 #001</p>
-                <p className="text-xs text-blue-400">心内科</p>
+                <p className="font-semibold text-sm">{currentPatient.displayName}</p>
+                <p className="text-xs text-blue-400">{currentPatient.department}</p>
               </div>
             </div>
           </div>
@@ -209,7 +239,7 @@ function App() {
                     </div>
 
                     <div className="space-y-2">
-                      {msg.memories.map((mem: any, idx: number) => {
+                      {msg.memories.map((mem: MemorySummary, idx: number) => {
                         const category = categorizeMemory(mem);
                         const IconComponent = category.icon;
                         const displayText = mem.memory || mem.text || JSON.stringify(mem);
