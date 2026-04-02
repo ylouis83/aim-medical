@@ -1,7 +1,7 @@
 # JKMem - AI Medical Memory System
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1-blue.svg" alt="Version 1.1">
+  <img src="https://img.shields.io/badge/version-1.2-blue.svg" alt="Version 1.2">
   <img src="https://img.shields.io/badge/python-3.10+-green.svg" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/license-MIT-orange.svg" alt="MIT License">
 </p>
@@ -13,6 +13,7 @@ An intelligent medical consultation assistant with persistent memory capabilitie
 - **🧠 Persistent Memory**: Remembers patient information, medical history, and consultation context across sessions
 - **📊 Medical Report Parsing**: Upload and analyze medical reports (lab results, examinations)
 - **🔍 Semantic Search**: Find relevant memories using natural language queries
+- **🩺 Patient-Scoped Web Flows**: Frontend chat and report uploads now pass patient and encounter context end-to-end
 - **📈 Graph Database Support**: Optional knowledge graph for complex medical relationships
 - **💬 Natural Conversations**: Powered by Alibaba Qwen LLM for accurate Chinese medical responses
 
@@ -195,7 +196,11 @@ When `JKMEM_API_KEYS` is configured, include:
 {
   "message": "What is my blood pressure history?",
   "user_id": "user_001",
-  "metadata": {"patient_id": "patient_001"}
+  "metadata": {
+    "patient_id": "patient_001",
+    "encounter_id": "encounter_2026_04_02",
+    "actor_role": "clinician"
+  }
 }
 ```
 
@@ -218,13 +223,26 @@ Parse and store a medical report.
 {
   "report_text": "血常规检查报告\n白细胞: 6.5 x10^9/L...",
   "user_id": "user_001",
-  "patient_id": "patient_001"
+  "patient_id": "patient_001",
+  "encounter_id": "encounter_2026_04_02"
 }
 ```
 
 ### `GET /health`
 
 Health check endpoint.
+
+**Response:**
+```json
+{
+  "status": "ok",
+  "agent_initialized": true,
+  "report_service_initialized": true,
+  "startup_error": null
+}
+```
+
+When startup initialization fails, `status` becomes `"error"` and `startup_error` contains the failure reason instead of reporting a false healthy state.
 
 ## 🖥️ CLI Usage
 
@@ -277,10 +295,18 @@ This script:
 ### Running Tests
 
 ```bash
-pytest tests/
+PYTHONPATH=tests python -m unittest discover -s tests -q
+cd frontend/askbob-web && npm run lint && npm test && npm run build
 ```
 
 ## 📝 Changelog
+
+### Post-v1.2 fixes (2026-04-02)
+- Fixed frontend chat and report upload flows to propagate `patient_id`, `user_id`, and optional `encounter_id` instead of relying on hardcoded defaults.
+- Stopped persisting clinician prompts as patient statements, so medical memory stays scoped to actual patient utterances.
+- Updated `/health` to surface startup initialization failures instead of always returning a healthy status.
+- Ensured encounter-scoped report imports create encounter graph records before linking documents and observations.
+- Added frontend regression tests for patient-scoped web flows and refreshed backend security / parser regression coverage.
 
 ### v1.2.0 (2026-03-27)
 - Ported Memo-style memory lifecycle primitives into `aim-medical`, including deduplication, tiered L0/L1 summaries, hotness scoring, and active/cold/archived states.
